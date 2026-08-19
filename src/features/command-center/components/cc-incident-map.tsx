@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { Map as MapLibreMap, Marker } from "maplibre-gl";
+import { useEffect, useRef, useCallback } from "react";
+import { Map as MapLibreMap } from "maplibre-gl";
 import { MapCanvas } from "@/components/shared/map-canvas";
 import { useCCStore } from "../store/cc-store";
-import { AGENCIES } from "../types";
 import { DEMO_STATIONS } from "@/infrastructure/mock/fixtures/stations";
 
 const AGENCY_COLORS: Record<string, string> = {
@@ -22,51 +21,142 @@ export function CCIncidentMap({
   onIncidentClick: (incidentId: string) => void;
 }) {
   const mapRef = useRef<MapLibreMap | null>(null);
-  const markersRef = useRef<Marker[]>([]);
   const incidents = useCCStore((s) => s.incidents);
   const wardens = useCCStore((s) => s.wardens);
   const selectedIncidentId = useCCStore((s) => s.selectedIncidentId);
 
+  const renderLayers = useCallback((map: MapLibreMap) => {
+    // 1. Stations
+    if (!map.getSource("cc-stations-source")) {
+      map.addSource("cc-stations-source", {
+        type: "geojson",
+        data: DEMO_STATIONS as any,
+      });
+      map.addLayer({
+        id: "cc-stations-outline",
+        type: "circle",
+        source: "cc-stations-source",
+        paint: {
+          "circle-radius": 7,
+          "circle-color": "#ffffff",
+        },
+      });
+      map.addLayer({
+        id: "cc-stations-layer",
+        type: "circle",
+        source: "cc-stations-source",
+        paint: {
+          "circle-radius": 5,
+          "circle-color": "#64748b",
+        },
+      });
+    }
+
+    // 2. Wardens
+    const wardensGeoJSON = {
+      type: "FeatureCollection",
+      features: wardens.map((w) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: w.position },
+        properties: { ...w, color: AGENCY_COLORS[w.agency] ?? "#94a3b8" },
+      })),
+    };
+    if (!map.getSource("cc-wardens-source")) {
+      map.addSource("cc-wardens-source", {
+        type: "geojson",
+        data: wardensGeoJSON as any,
+      });
+      map.addLayer({
+        id: "cc-wardens-outline",
+        type: "circle",
+        source: "cc-wardens-source",
+        paint: {
+          "circle-radius": 9,
+          "circle-color": "#ffffff",
+        },
+      });
+      map.addLayer({
+        id: "cc-wardens-layer",
+        type: "circle",
+        source: "cc-wardens-source",
+        paint: {
+          "circle-radius": 6,
+          "circle-color": ["get", "color"],
+        },
+      });
+    } else {
+      (map.getSource("cc-wardens-source") as any).setData(wardensGeoJSON);
+    }
+
+    // 3. Incidents
+    const activeIncidents = incidents.filter(i => !i.resolved);
+    const incidentsGeoJSON = {
+      type: "FeatureCollection",
+      features: activeIncidents.map((inc) => ({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: inc.position },
+        properties: { 
+          ...inc, 
+          color: inc.severity === "CRITICAL" ? "#f43f5e" : "#f59e0b",
+          selected: inc.id === selectedIncidentId
+        },
+      })),
+    };
+    if (!map.getSource("cc-incidents-source")) {
+      map.addSource("cc-incidents-source", {
+        type: "geojson",
+        data: incidentsGeoJSON as any,
+      });
+      map.addLayer({
+        id: "cc-incidents-outline",
+        type: "circle",
+        source: "cc-incidents-source",
+        paint: {
+          "circle-radius": ["case", ["get", "selected"], 12, 9],
+          "circle-color": "#ffffff",
+        },
+      });
+      map.addLayer({
+        id: "cc-incidents-layer",
+        type: "circle",
+        source: "cc-incidents-source",
+        paint: {
+          "circle-radius": ["case", ["get", "selected"], 9, 6],
+          "circle-color": ["get", "color"],
+        },
+      });
+
+      map.on("click", "cc-incidents-layer", (e) => {
+        if (!e.features?.length) return;
+        const id = e.features[0].properties?.id;
+        if (id) onIncidentClick(id);
+      });
+      map.on("mouseenter", "cc-incidents-layer", () => {
+        map.getCanvas().style.cursor = "pointer";
+      });
+      map.on("mouseleave", "cc-incidents-layer", () => {
+        map.getCanvas().style.cursor = "";
+      });
+    } else {
+      (map.getSource("cc-incidents-source") as any).setData(incidentsGeoJSON);
+    }
+  }, [wardens, incidents, selectedIncidentId, onIncidentClick]);
+
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-
-    // station dots
-    for (const f of DEMO_STATIONS.features) {
-      if (f.geometry.type !== "Point") continue;
-      const [lng, lat] = f.geometry.coordinates as [number, number];
-      const el = document.createElement("div");
-      el.style.cssText = "width:12px;height:12px;border-radius:50%;background:#64748b;border:2px solid white;opacity:0.8;";
-      markersRef.current.push(new Marker({ element: el }).setLngLat([lng, lat]).addTo(map));
-    }
-
-    // wardens
-    for (const w of wardens) {
-      const el = document.createElement("div");
-      const color = AGENCY_COLORS[w.agency] ?? "#94a3b8";
-      el.style.cssText = `width:16px;height:16px;border-radius:50%;background:${color};border:2px solid white;box-shadow:0 0 8px ${color};display:flex;align-items:center;justify-content:center;`;
-      el.title = `${w.name} · ${w.status}`;
-      const m = new Marker({ element: el }).setLngLat(w.position).addTo(map);
-      markersRef.current.push(m);
-    }
-
-    // incidents
-    for (const inc of incidents) {
-      if (inc.resolved) continue;
-      const el = document.createElement("div");
-      const color = inc.severity === "CRITICAL" ? "#f43f5e" : "#f59e0b";
-      const selected = inc.id === selectedIncidentId;
-      el.style.cssText = `width:${selected ? 20 : 14}px;height:${selected ? 20 : 14}px;border-radius:50%;background:${color};border:2px solid white;box-shadow:0 0 10px ${color};cursor:pointer;transition:all 150ms;`;
-      el.onclick = () => onIncidentClick(inc.id);
-      const m = new Marker({ element: el }).setLngLat(inc.position).addTo(map);
-      markersRef.current.push(m);
-    }
-  }, [incidents, wardens, selectedIncidentId, onIncidentClick]);
+    if (!map || !map.isStyleLoaded()) return;
+    renderLayers(map);
+  }, [renderLayers]);
 
   const handleReady = (map: MapLibreMap) => {
     mapRef.current = map;
+    
+    map.on("styledata", () => {
+      if (map.isStyleLoaded()) {
+        renderLayers(map);
+      }
+    });
+
     onMapReady(map);
   };
 

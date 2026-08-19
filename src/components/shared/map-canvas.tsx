@@ -76,13 +76,21 @@ export function MapCanvas({ onMapReady, className = "" }: MapCanvasProps) {
     }
   }, []);
 
+  const getMapStyleUrl = useCallback((currentTheme: string) => {
+    const baseUrl = env.NEXT_PUBLIC_MAPLIBRE_STYLE_URL;
+    if (baseUrl.includes("mapid.io")) {
+      const styleType = currentTheme === "dark" ? "dark" : "basic";
+      return `${baseUrl}${styleType}/style.json?key=${env.NEXT_PUBLIC_API_KEY_MAP_MAPID || ""}`;
+    }
+    return currentTheme === "dark"
+      ? env.NEXT_PUBLIC_MAPLIBRE_DARK_STYLE_URL
+      : baseUrl;
+  }, []);
+
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const initialStyle =
-      theme === "dark"
-        ? env.NEXT_PUBLIC_MAPLIBRE_DARK_STYLE_URL
-        : env.NEXT_PUBLIC_MAPLIBRE_STYLE_URL;
+    const initialStyle = getMapStyleUrl(theme);
 
     try {
       const map = new MapLibreMap({
@@ -143,12 +151,9 @@ export function MapCanvas({ onMapReady, className = "" }: MapCanvasProps) {
 
   useEffect(() => {
     if (!mapRef.current) return;
-    const styleUrl =
-      theme === "dark"
-        ? env.NEXT_PUBLIC_MAPLIBRE_DARK_STYLE_URL
-        : env.NEXT_PUBLIC_MAPLIBRE_STYLE_URL;
+    const styleUrl = getMapStyleUrl(theme);
     mapRef.current.setStyle(styleUrl);
-  }, [theme]);
+  }, [theme, getMapStyleUrl]);
 
   useEffect(() => {
     if (!mapRef.current) return;

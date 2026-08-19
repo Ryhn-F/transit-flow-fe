@@ -17,6 +17,7 @@ const envSchema = z.object({
   NEXT_PUBLIC_DEMO_MODE: z.enum(["true", "false"]).default("false"),
   SUPABASE_URL: z.string().url().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
+  NEXT_PUBLIC_API_KEY_MAP_MAPID: z.string().optional(),
 });
 
 export const env = envSchema.parse({
@@ -31,4 +32,5 @@ export const env = envSchema.parse({
   NEXT_PUBLIC_DEMO_MODE: process.env.NEXT_PUBLIC_DEMO_MODE,
   SUPABASE_URL: process.env.SUPABASE_URL,
   SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+  NEXT_PUBLIC_API_KEY_MAP_MAPID: process.env.NEXT_PUBLIC_API_KEY_MAP_MAPID,
 });

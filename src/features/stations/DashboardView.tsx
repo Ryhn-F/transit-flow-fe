@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useCallback, useState } from "react";
-import { Map as MapLibreMap, Marker } from "maplibre-gl";
+import { Map as MapLibreMap } from "maplibre-gl";
 import { AppShell } from "@/components/shared/app-shell";
 import { MapCanvas } from "@/components/shared/map-canvas";
 import { MapDrawControl } from "@/components/shared/MapDrawControl";
@@ -50,7 +50,6 @@ export function DashboardView() {
   useWeatherDriver();
   useForecastDriver();
   const mapRef = useRef<MapLibreMap | null>(null);
-  const markersRef = useRef<Marker[]>([]);
   const [mapInstance, setMapInstance] = useState<MapLibreMap | null>(null);
   const [mapReady, setMapReady] = useState(false);
   const { data: stationsData } = useStationsQuery();
@@ -70,55 +69,67 @@ export function DashboardView() {
     clearFlyTo();
   }, [flyToTarget, clearFlyTo]);
 
-  const clearMarkers = () => {
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
-  };
 
   const renderMarkers = useCallback(
     (map: MapLibreMap) => {
       if (!stationsData) return;
-      clearMarkers();
-
-      stationsData.features.forEach((feature) => {
-        if (feature.geometry.type !== "Point") return;
-        const [lng, lat] = feature.geometry.coordinates as [number, number];
-        const station = feature.properties;
-        const color = STATUS_COLORS[station.status] ?? "#6366f1";
-
-        const el = document.createElement("div");
-        el.style.cssText = `
-          width: 20px; height: 20px;
-          cursor: pointer;
-          display: flex; align-items: center; justify-content: center;
-        `;
-
-        const dot = document.createElement("div");
-        dot.style.cssText = `
-          width: 14px; height: 14px;
-          background: ${color};
-          border: 3px solid white;
-          border-radius: 50%;
-          box-shadow: 0 2px 8px rgba(0,0,0,0.25);
-          transition: transform 0.15s ease;
-          transform-origin: center;
-        `;
-        el.appendChild(dot);
-
-        el.onmouseover = () => (dot.style.transform = "scale(1.4)");
-        el.onmouseout = () => (dot.style.transform = "scale(1)");
-
-        const marker = new Marker({ element: el })
-          .setLngLat([lng, lat])
-          .addTo(map);
-
-        el.addEventListener("click", () => {
-          selectStation(station.station_id);
-          map.flyTo({ center: [lng, lat], zoom: 14, duration: 800 });
+      if (!map.getSource("stations-source")) {
+        map.addSource("stations-source", {
+          type: "geojson",
+          data: stationsData,
         });
 
-        markersRef.current.push(marker);
-      });
+        map.addLayer({
+          id: "stations-layer-outline",
+          type: "circle",
+          source: "stations-source",
+          paint: {
+            "circle-radius": 7,
+            "circle-color": "#ffffff",
+            "circle-opacity": 1,
+            "circle-stroke-width": 0,
+          },
+        });
+
+        map.addLayer({
+          id: "stations-layer",
+          type: "circle",
+          source: "stations-source",
+          paint: {
+            "circle-radius": 4,
+            "circle-color": [
+              "match",
+              ["get", "status"],
+              "OPERATIONAL", STATUS_COLORS.OPERATIONAL,
+              "CONGESTED", STATUS_COLORS.CONGESTED,
+              "MAINTENANCE", STATUS_COLORS.MAINTENANCE,
+              "#6366f1"
+            ],
+            "circle-opacity": 1,
+          },
+        });
+
+        map.on("click", "stations-layer", (e) => {
+          if (!e.features?.length) return;
+          const feature = e.features[0];
+          const stationId = feature.properties?.station_id;
+          const coordinates = (feature.geometry as any).coordinates;
+          if (stationId && coordinates) {
+            selectStation(stationId);
+            map.flyTo({ center: coordinates as [number, number], zoom: 14, duration: 800 });
+          }
+        });
+
+        map.on("mouseenter", "stations-layer", () => {
+          map.getCanvas().style.cursor = "pointer";
+        });
+
+        map.on("mouseleave", "stations-layer", () => {
+          map.getCanvas().style.cursor = "";
+        });
+      } else {
+        (map.getSource("stations-source") as any).setData(stationsData);
+      }
     },
     [stationsData, selectStation],
   );
@@ -132,7 +143,16 @@ export function DashboardView() {
     mapRef.current = map;
     setMapInstance(map);
     setMapReady(true);
-  }, []);
+    
+    // Re-render markers if style changes
+    map.on("styledata", () => {
+      if (stationsData && map.isStyleLoaded()) {
+        if (!map.getSource("stations-source")) {
+           renderMarkers(map);
+        }
+      }
+    });
+  }, [renderMarkers, stationsData]);
 
   const handleExportGeoJSON = () => {
     if (!stationsData) {
